@@ -96,6 +96,15 @@ import {
 } from './utils/googleCalendar';
 import { getLanguageOption, getLocalizedFrequencyLabel } from './utils/i18n';
 import { TASK_CATEGORIES, exportTasksToCsv, getCategoryLabel } from './utils/templates';
+import {
+  DEMO_OWNER_ID,
+  clearDemoState,
+  createInitialDemoState,
+  loadDemoState,
+  makeDemoId,
+  saveDemoState,
+  sortDemoTasks,
+} from './utils/demoData';
 import { SignInScreen } from './components/SignInScreen';
 import { TaskDrawer } from './components/TaskDrawer';
 import { ScheduleView } from './components/ScheduleView';
@@ -137,6 +146,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
 
   const [settings, setSettings] = useState<DeliverySettings | null>(null);
   const [tasks, setTasks] = useState<ReminderTask[]>([]);
@@ -225,27 +235,37 @@ export default function App() {
     };
   }, []);
 
+  const isDemo = demoMode && !user;
+  const isActiveWorkspace = Boolean(user) || demoMode;
+
   // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
+      if (nextUser) {
+        setDemoMode(false);
+        setCalendarConnected(Boolean(getCalendarAccessToken()));
+      } else {
         clearCalendarAccessToken();
+        setCalendarConnected(false);
+        setCalendarEvents([]);
+        setCalendarError(null);
         setSettings(null);
         setTasks([]);
         setContacts([]);
         setLogs([]);
-        setCalendarConnected(false);
-        setCalendarEvents([]);
-        setCalendarError(null);
         setDataLoading(false);
-      } else {
-        setCalendarConnected(Boolean(getCalendarAccessToken()));
       }
     });
     return unsub;
   }, []);
+
+  // Persist Live Demo changes locally in the browser
+  useEffect(() => {
+    if (!isDemo || !settings) return;
+    saveDemoState({ settings, tasks, contacts, logs });
+  }, [isDemo, settings, tasks, contacts, logs]);
 
   // Bootstrap user profile, private delivery settings, and Firestore subscriptions
   const uid = user?.uid ?? null;
@@ -308,7 +328,7 @@ export default function App() {
   // Dispatch helper (used by both manual "Send Now" and automatic scheduler tick)
   const dispatchReminder = useCallback(
     async (task: ReminderTask, isManual: boolean) => {
-      if (!user || inFlightDispatch.current.has(task.id)) return;
+      if ((!user && !isDemo) || inFlightDispatch.current.has(task.id)) return;
       if (task.status === 'done') return;
 
       inFlightDispatch.current.add(task.id);
@@ -328,6 +348,62 @@ export default function App() {
         task.channel === 'email' || task.channel === 'both'
           ? buildMailtoUrl(task.recipientEmail, subject, message)
           : null;
+
+      if (isDemo || !user) {
+        try {
+          const sentAtMs = Date.now();
+          const nextRunMs = computeNextReminderAtMs(
+            {
+              frequencyType: task.frequencyType,
+              frequencyValue: task.frequencyValue,
+              preferredTime: task.preferredTime,
+              daysOfWeek: task.daysOfWeek,
+            },
+            sentAtMs
+          );
+          const channelsToLog: ('whatsapp' | 'email')[] =
+            task.channel === 'both' ? ['whatsapp', 'email'] : [task.channel];
+          const demoLogs: DeliveryLog[] = channelsToLog.map((ch) => ({
+            id: makeDemoId('demo-log'),
+            ownerId: DEMO_OWNER_ID,
+            taskId: task.id,
+            taskTitle: task.title,
+            channel: ch,
+            recipient: (ch === 'whatsapp' ? task.recipientPhone : task.recipientEmail) || 'demo-recipient',
+            message,
+            deliveryStatus: 'manual_ready',
+            provider: 'demo-manual',
+            errorMessage: '',
+            createdAtMs: sentAtMs,
+          }));
+          setLogs((prev) => [...demoLogs, ...prev]);
+          setTasks((prev) =>
+            sortDemoTasks(
+              prev.map((item) =>
+                item.id === task.id
+                  ? {
+                      ...item,
+                      status: 'active',
+                      snoozedUntilMs: null,
+                      lastSentAtMs: sentAtMs,
+                      nextReminderAtMs: nextRunMs,
+                      remindersSentCount: item.remindersSentCount + 1,
+                    }
+                  : item
+              )
+            )
+          );
+          showToast(
+            `Demo draft ready for "${task.title}". Use the links below to open WhatsApp, a group share, or Email.`,
+            'warning',
+            { whatsappUrl, whatsappShareUrl, mailtoUrl }
+          );
+        } finally {
+          inFlightDispatch.current.delete(task.id);
+          if (isManual) setSendingTaskId(null);
+        }
+        return;
+      }
 
       try {
         const idToken = await user.getIdToken();
@@ -442,16 +518,17 @@ export default function App() {
         if (isManual) setSendingTaskId(null);
       }
     },
-    [user, settings, showToast]
+    [user, isDemo, settings, showToast]
   );
 
   // Foreground schedule tick every 15s (purely checks loaded local tasks — zero Firestore polling)
   useEffect(() => {
-    if (!uid) return;
+    if (!isActiveWorkspace) return;
     const interval = window.setInterval(() => {
       const now = Date.now();
       setNowMs(now);
 
+      if (isDemo || !uid) return;
       if (isWithinQuietHours(settings, now)) return;
 
       for (const task of tasks) {
@@ -465,7 +542,7 @@ export default function App() {
     }, 15_000);
 
     return () => window.clearInterval(interval);
-  }, [uid, tasks, settings, dispatchReminder]);
+  }, [isActiveWorkspace, isDemo, uid, tasks, settings, dispatchReminder]);
 
   // Derived metrics
   const metrics = useMemo(() => {
@@ -537,6 +614,10 @@ export default function App() {
   }, []);
 
   const handleConnectCalendar = useCallback(async () => {
+    if (isDemo) {
+      showToast('Sign in with Google to connect Google Calendar.', 'warning');
+      return;
+    }
     setCalendarConnecting(true);
     setCalendarError(null);
     try {
@@ -551,7 +632,7 @@ export default function App() {
     } finally {
       setCalendarConnecting(false);
     }
-  }, [fetchCalendarEvents, showToast]);
+  }, [isDemo, fetchCalendarEvents, showToast]);
 
   const handleRefreshCalendar = useCallback(() => {
     const token = getCalendarAccessToken();
@@ -575,6 +656,11 @@ export default function App() {
   }, [activeNav, calendarConnected, calendarEvents.length, calendarLoading, calendarError, fetchCalendarEvents]);
 
   const handleConfirmCalendarAction = async () => {
+    if (isDemo) {
+      setCalendarConfirm(null);
+      showToast('Sign in with Google to sync reminders to Google Calendar.', 'warning');
+      return;
+    }
     if (!user || !calendarConfirm) return;
     const { action, task } = calendarConfirm;
     setCalendarConfirmBusy(true);
@@ -638,20 +724,61 @@ export default function App() {
   };
 
   // Handlers
+  const handleStartDemo = () => {
+    const demo = loadDemoState();
+    setSettings(demo.settings);
+    setTasks(demo.tasks);
+    setContacts(demo.contacts);
+    setLogs(demo.logs);
+    setDataLoading(false);
+    setCalendarConnected(false);
+    setCalendarEvents([]);
+    setCalendarError(null);
+    setActiveNav('active');
+    setDemoMode(true);
+    showToast('Live Demo active — everything you add or edit stays in this browser.', 'info');
+  };
+
+  const handleResetDemo = () => {
+    clearDemoState();
+    const fresh = createInitialDemoState();
+    setSettings(fresh.settings);
+    setTasks(fresh.tasks);
+    setContacts(fresh.contacts);
+    setLogs(fresh.logs);
+    setSearchQuery('');
+    setFilterTab('all');
+    setCategoryFilter('all');
+    showToast('Demo data reset to starter examples.', 'info');
+  };
+
+  const handleExitDemo = () => {
+    setDemoMode(false);
+    setMobileMenuOpen(false);
+    setDrawerOpen(false);
+  };
+
   const handleSignIn = async () => {
     setAuthError(null);
     try {
       const result = await signInWithGoogle();
       const token = getCalendarAccessToken();
-      if (result.user && token) {
-        setCalendarConnected(true);
+      if (result.user) {
+        setDemoMode(false);
+        if (token) setCalendarConnected(true);
       }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setAuthError(msg);
+      if (isDemo) showToast(msg, 'error');
     }
   };
 
   const handleSignOut = async () => {
+    if (isDemo) {
+      handleExitDemo();
+      return;
+    }
     await signOutUser();
   };
 
@@ -697,18 +824,57 @@ export default function App() {
 
   // Saved contacts handlers
   const handleCreateContact = async (draft: ContactDraft) => {
+    if (isDemo) {
+      const next: SavedContact = {
+        id: makeDemoId('demo-contact'),
+        ownerId: DEMO_OWNER_ID,
+        name: draft.name.trim(),
+        relationship: draft.relationship.trim(),
+        phone: draft.phone.trim(),
+        email: draft.email.trim(),
+        preferredLanguage: draft.preferredLanguage || 'en',
+      };
+      setContacts((prev) => [...prev, next].sort((a, b) => a.name.localeCompare(b.name)));
+      showToast(`Saved ${next.name} to People.`, 'success');
+      return;
+    }
     if (!user) return;
     await createContact(user.uid, draft);
     showToast(`Saved ${draft.name.trim()} to People.`, 'success');
   };
 
   const handleUpdateContact = async (contactId: string, draft: ContactDraft) => {
+    if (isDemo) {
+      setContacts((prev) =>
+        prev
+          .map((c) =>
+            c.id === contactId
+              ? {
+                  ...c,
+                  name: draft.name.trim(),
+                  relationship: draft.relationship.trim(),
+                  phone: draft.phone.trim(),
+                  email: draft.email.trim(),
+                  preferredLanguage: draft.preferredLanguage || 'en',
+                }
+              : c
+          )
+          .sort((a, b) => a.name.localeCompare(b.name))
+      );
+      showToast(`Updated ${draft.name.trim()}.`, 'success');
+      return;
+    }
     if (!user) return;
     await updateContact(user.uid, contactId, draft);
     showToast(`Updated ${draft.name.trim()}.`, 'success');
   };
 
   const handleDeleteContact = async (contactId: string) => {
+    if (isDemo) {
+      setContacts((prev) => prev.filter((c) => c.id !== contactId));
+      showToast('Person removed.', 'info');
+      return;
+    }
     if (!user) return;
     try {
       await removeContact(user.uid, contactId);
@@ -719,6 +885,41 @@ export default function App() {
   };
 
   const handleSaveTask = async (draft: TaskDraft, existingTaskId?: string) => {
+    if (isDemo) {
+      if (existingTaskId) {
+        setTasks((prev) =>
+          sortDemoTasks(
+            prev.map((t) =>
+              t.id === existingTaskId
+                ? {
+                    ...t,
+                    ...draft,
+                    status: t.status === 'done' ? 'active' : t.status,
+                  }
+                : t
+            )
+          )
+        );
+        showToast('Reminder schedule updated.', 'success');
+      } else {
+        const created: ReminderTask = {
+          id: makeDemoId('demo-task'),
+          ownerId: DEMO_OWNER_ID,
+          ...draft,
+          googleCalendarEventId: null,
+          googleCalendarHtmlLink: null,
+          status: 'active',
+          lastSentAtMs: null,
+          snoozedUntilMs: null,
+          remindersSentCount: 0,
+          completedAtMs: null,
+        };
+        setTasks((prev) => sortDemoTasks([created, ...prev]));
+        showToast('Reminder created and scheduled.', 'success');
+        setActiveNav('active');
+      }
+      return;
+    }
     if (!user) return;
     if (existingTaskId) {
       await updateTaskDetails(user.uid, existingTaskId, draft);
@@ -731,6 +932,19 @@ export default function App() {
   };
 
   const handleMarkDone = async (task: ReminderTask) => {
+    if (isDemo) {
+      setTasks((prev) =>
+        sortDemoTasks(
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, status: 'done', completedAtMs: Date.now(), snoozedUntilMs: null }
+              : t
+          )
+        )
+      );
+      showToast(`"${task.title}" marked done. Follow-ups stopped.`, 'success');
+      return;
+    }
     if (!user) return;
     try {
       await markTaskDone(user.uid, task.id);
@@ -741,19 +955,32 @@ export default function App() {
   };
 
   const handleSnooze = async (task: ReminderTask, delayMs: number, label: string) => {
-    if (!user) return;
+    if (!user && !isDemo) return;
     setSnoozeOpenId(null);
+    const target =
+      delayMs === -1
+        ? (() => {
+            const tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            tomorrow.setHours(9, 0, 0, 0);
+            return tomorrow.getTime();
+          })()
+        : Date.now() + delayMs;
+    if (isDemo) {
+      setTasks((prev) =>
+        sortDemoTasks(
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, status: 'snoozed', snoozedUntilMs: target, nextReminderAtMs: target }
+              : t
+          )
+        )
+      );
+      showToast(`Snoozed "${task.title}" until ${label}.`, 'info');
+      return;
+    }
     try {
-      const target =
-        delayMs === -1
-          ? (() => {
-              const tomorrow = new Date();
-              tomorrow.setDate(tomorrow.getDate() + 1);
-              tomorrow.setHours(9, 0, 0, 0);
-              return tomorrow.getTime();
-            })()
-          : Date.now() + delayMs;
-      await snoozeTask(user.uid, task.id, target);
+      await snoozeTask(user!.uid, task.id, target);
       showToast(`Snoozed "${task.title}" until ${label}.`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to snooze task.', 'error');
@@ -761,18 +988,31 @@ export default function App() {
   };
 
   const handleResume = async (task: ReminderTask) => {
-    if (!user) return;
-    try {
-      const nextMs = computeNextReminderAtMs(
-        {
-          frequencyType: task.frequencyType,
-          frequencyValue: task.frequencyValue,
-          preferredTime: task.preferredTime,
-          daysOfWeek: task.daysOfWeek,
-        },
-        Date.now()
+    if (!user && !isDemo) return;
+    const nextMs = computeNextReminderAtMs(
+      {
+        frequencyType: task.frequencyType,
+        frequencyValue: task.frequencyValue,
+        preferredTime: task.preferredTime,
+        daysOfWeek: task.daysOfWeek,
+      },
+      Date.now()
+    );
+    if (isDemo) {
+      setTasks((prev) =>
+        sortDemoTasks(
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, status: 'active', snoozedUntilMs: null, nextReminderAtMs: nextMs }
+              : t
+          )
+        )
       );
-      await resumeTask(user.uid, task.id, nextMs);
+      showToast(`Resumed "${task.title}". Next ping ${formatRelativeTime(nextMs)}.`, 'success');
+      return;
+    }
+    try {
+      await resumeTask(user!.uid, task.id, nextMs);
       showToast(`Resumed "${task.title}". Next ping ${formatRelativeTime(nextMs)}.`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to resume task.', 'error');
@@ -780,10 +1020,15 @@ export default function App() {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!user) return;
+    if (!user && !isDemo) return;
     setConfirmDeleteId(null);
+    if (isDemo) {
+      setTasks((prev) => prev.filter((t) => t.id !== taskId));
+      showToast('Reminder deleted.', 'info');
+      return;
+    }
     try {
-      await removeTask(user.uid, taskId);
+      await removeTask(user!.uid, taskId);
       showToast('Reminder deleted.', 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to delete task.', 'error');
@@ -802,6 +1047,14 @@ export default function App() {
   const handleSaveSettings = async (
     next: Omit<DeliverySettings, 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => {
+    if (isDemo) {
+      setSettings((prev) => ({
+        ownerId: DEMO_OWNER_ID,
+        ...prev,
+        ...next,
+      }));
+      return;
+    }
     if (!user) return;
     await saveDeliverySettings(user.uid, next);
     setSettings((prev) => ({
@@ -812,6 +1065,10 @@ export default function App() {
   };
 
   const handleDeleteLog = async (logId: string) => {
+    if (isDemo) {
+      setLogs((prev) => prev.filter((l) => l.id !== logId));
+      return;
+    }
     if (!user) return;
     try {
       await removeDeliveryLog(user.uid, logId);
@@ -821,6 +1078,15 @@ export default function App() {
   };
 
   const handleTogglePin = async (task: ReminderTask) => {
+    if (isDemo) {
+      setTasks((prev) =>
+        sortDemoTasks(
+          prev.map((t) => (t.id === task.id ? { ...t, isPinned: !t.isPinned } : t))
+        )
+      );
+      showToast(task.isPinned ? 'Unpinned reminder.' : 'Pinned to top.', 'info');
+      return;
+    }
     if (!user) return;
     try {
       await toggleTaskPin(user.uid, task.id, !task.isPinned);
@@ -831,12 +1097,18 @@ export default function App() {
   };
 
   const handleToggleSubtask = async (task: ReminderTask, subtaskId: string) => {
-    if (!user || !Array.isArray(task.subtasks)) return;
+    if ((!user && !isDemo) || !Array.isArray(task.subtasks)) return;
     const nextSubtasks: SubtaskItem[] = task.subtasks.map((st) =>
       st.id === subtaskId ? { ...st, done: !st.done } : st
     );
+    if (isDemo) {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, subtasks: nextSubtasks } : t))
+      );
+      return;
+    }
     try {
-      await updateTaskSubtasks(user.uid, task.id, nextSubtasks);
+      await updateTaskSubtasks(user!.uid, task.id, nextSubtasks);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update checklist.', 'error');
     }
@@ -852,7 +1124,7 @@ export default function App() {
   };
 
   const handleQuickAdd = async () => {
-    if (!user) return;
+    if (!user && !isDemo) return;
     const clean = quickTitle.trim();
     if (!clean) return;
 
@@ -883,34 +1155,55 @@ export default function App() {
     };
     const chosen = scheduleMap[quickCadence];
 
-    setQuickAdding(true);
-    try {
-      await createTask(user.uid, {
-        title: clean,
-        notes: '',
-        language: settings?.preferredLanguage || 'en',
-        category: categoryFilter !== 'all' ? categoryFilter : 'general',
-        isPinned: false,
-        subtasks: [],
-        reminderTarget: 'self',
-        recipientName: '',
-        channel: defaultChannel,
-        recipientEmail: settings?.email || '',
-        recipientPhone: settings?.whatsappNumber || '',
+    const draft: TaskDraft = {
+      title: clean,
+      notes: '',
+      language: settings?.preferredLanguage || 'en',
+      category: categoryFilter !== 'all' ? categoryFilter : 'general',
+      isPinned: false,
+      subtasks: [],
+      reminderTarget: 'self',
+      recipientName: '',
+      channel: defaultChannel,
+      recipientEmail: settings?.email || '',
+      recipientPhone: settings?.whatsappNumber || '',
+      frequencyType: chosen.frequencyType,
+      frequencyValue: chosen.frequencyValue,
+      preferredTime: '09:00',
+      daysOfWeek: [],
+      priority: 'medium',
+      nextReminderAtMs: computeNextReminderAtMs({
         frequencyType: chosen.frequencyType,
         frequencyValue: chosen.frequencyValue,
         preferredTime: '09:00',
         daysOfWeek: [],
-        priority: 'medium',
-        nextReminderAtMs: computeNextReminderAtMs({
-          frequencyType: chosen.frequencyType,
-          frequencyValue: chosen.frequencyValue,
-          preferredTime: '09:00',
-          daysOfWeek: [],
-        }),
-        maxReminders: null,
-        customMessage: '',
-      });
+      }),
+      maxReminders: null,
+      customMessage: '',
+    };
+
+    if (isDemo) {
+      const created: ReminderTask = {
+        id: makeDemoId('demo-task'),
+        ownerId: DEMO_OWNER_ID,
+        ...draft,
+        googleCalendarEventId: null,
+        googleCalendarHtmlLink: null,
+        status: 'active',
+        lastSentAtMs: null,
+        snoozedUntilMs: null,
+        remindersSentCount: 0,
+        completedAtMs: null,
+      };
+      setTasks((prev) => sortDemoTasks([created, ...prev]));
+      setQuickTitle('');
+      showToast('Quick reminder scheduled.', 'success');
+      return;
+    }
+
+    setQuickAdding(true);
+    try {
+      await createTask(user!.uid, draft);
       setQuickTitle('');
       showToast('Quick reminder scheduled.', 'success');
     } catch (err) {
@@ -921,11 +1214,25 @@ export default function App() {
   };
 
   const handleSnoozeAllDue = async () => {
-    if (!user || overdueTasks.length === 0) return;
+    if ((!user && !isDemo) || overdueTasks.length === 0) return;
+    const target = Date.now() + 3_600_000;
+    if (isDemo) {
+      const dueIds = new Set(overdueTasks.map((t) => t.id));
+      setTasks((prev) =>
+        sortDemoTasks(
+          prev.map((t) =>
+            dueIds.has(t.id)
+              ? { ...t, status: 'snoozed', snoozedUntilMs: target, nextReminderAtMs: target }
+              : t
+          )
+        )
+      );
+      showToast(`Snoozed ${overdueTasks.length} overdue reminders by 1 hour.`, 'info');
+      return;
+    }
     setBulkBusy(true);
     try {
-      const target = Date.now() + 3_600_000;
-      await Promise.all(overdueTasks.map((t) => snoozeTask(user.uid, t.id, target)));
+      await Promise.all(overdueTasks.map((t) => snoozeTask(user!.uid, t.id, target)));
       showToast(`Snoozed ${overdueTasks.length} overdue reminders by 1 hour.`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to snooze overdue tasks.', 'error');
@@ -935,7 +1242,7 @@ export default function App() {
   };
 
   const handleSendAllDue = async () => {
-    if (!user || overdueTasks.length === 0) return;
+    if ((!user && !isDemo) || overdueTasks.length === 0) return;
     setBulkBusy(true);
     try {
       for (const task of overdueTasks) {
@@ -949,7 +1256,7 @@ export default function App() {
 
   // Global keyboard shortcuts (N = New Reminder, / = Search, Escape = Close)
   useEffect(() => {
-    if (!user) return;
+    if (!isActiveWorkspace) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -976,7 +1283,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [user, calendarConfirmBusy]);
+  }, [isActiveWorkspace, calendarConfirmBusy]);
 
   // Close open row menus (Snooze / Calendar) when clicking outside them
   useEffect(() => {
@@ -999,8 +1306,14 @@ export default function App() {
     );
   }
 
-  if (!user) {
-    return <SignInScreen onSignIn={handleSignIn} errorMessage={authError} />;
+  if (!isActiveWorkspace) {
+    return (
+      <SignInScreen
+        onSignIn={handleSignIn}
+        onStartDemo={handleStartDemo}
+        errorMessage={authError}
+      />
+    );
   }
 
   const pageMeta: Record<NavSection, { title: string; subtitle: string }> = {
@@ -1117,35 +1430,73 @@ export default function App() {
             </p>
           )}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Account avatar'}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover border border-slate-700 shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-teal-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                  {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+            {isDemo ? (
+              <div className="w-full space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white truncate">Live Demo</p>
+                    <p className="text-[11px] text-slate-400 truncate">Saved in this browser</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExitDemo}
+                    title="Exit demo"
+                    aria-label="Exit demo"
+                    className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors shrink-0"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
                 </div>
-              )}
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-white truncate">
-                  {user.displayName || 'Signed in'}
-                </p>
-                <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSignIn()}
+                    className="flex-1 px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-white rounded-md hover:bg-slate-100 transition-colors whitespace-nowrap"
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetDemo}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-800 rounded-md hover:bg-slate-700 hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    Reset
+                  </button>
+                </div>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title="Sign out"
-              aria-label="Sign out"
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            ) : (
+              <>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {user?.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Account avatar'}
+                      referrerPolicy="no-referrer"
+                      className="w-8 h-8 rounded-full object-cover border border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-teal-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                      {(user?.displayName || user?.email || 'U').slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white truncate">
+                      {user?.displayName || 'Signed in'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            )}
           </div>
         </div>
       </aside>
@@ -1178,6 +1529,31 @@ export default function App() {
             New Reminder
           </button>
         </header>
+
+        {isDemo && (
+          <div className="px-4 sm:px-8 py-2 bg-teal-50 border-b border-teal-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-950">
+            <span>
+              <strong>Live Demo mode</strong> — create, edit, snooze, and share reminders locally in this browser. Sign in with Google to save to the cloud or connect Calendar.
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="font-medium text-teal-800 hover:underline whitespace-nowrap"
+              >
+                Reset demo
+              </button>
+              <span aria-hidden="true" className="text-teal-300">|</span>
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="font-semibold text-teal-900 hover:underline whitespace-nowrap"
+              >
+                Sign in with Google
+              </button>
+            </div>
+          </div>
+        )}
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
           <p className="text-sm text-slate-600 -mt-2">{currentMeta.subtitle}</p>

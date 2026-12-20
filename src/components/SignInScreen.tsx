@@ -16,6 +16,7 @@ import {
 
 interface SignInScreenProps {
   onSignIn: () => Promise<void>;
+  onStartDemo: () => void;
   errorMessage: string | null;
 }
 
@@ -90,7 +91,7 @@ const CHANNEL_LABELS: Record<DemoChannel, string> = {
   both: 'WhatsApp & Email',
 };
 
-export function SignInScreen({ onSignIn, errorMessage }: SignInScreenProps) {
+export function SignInScreen({ onSignIn, onStartDemo, errorMessage }: SignInScreenProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [heroFailed, setHeroFailed] = useState(false);
   const [morningFailed, setMorningFailed] = useState(false);
@@ -194,12 +195,13 @@ export function SignInScreen({ onSignIn, errorMessage }: SignInScreenProps) {
                     {signingIn ? 'Connecting Google...' : 'Continue with Google'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
-                  <a
-                    href="#preview"
+                  <button
+                    type="button"
+                    onClick={onStartDemo}
                     className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium text-slate-700 bg-white border border-slate-300/90 rounded-lg hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 min-h-[48px]"
                   >
-                    Try live preview
-                  </a>
+                    Try live demo
+                  </button>
                 </div>
 
                 {errorMessage && (
@@ -295,13 +297,23 @@ export function SignInScreen({ onSignIn, errorMessage }: SignInScreenProps) {
         {/* Interactive Live Preview Section */}
         <section id="preview" className="py-16 lg:py-24 bg-white border-b border-slate-200/80">
           <div className="w-full max-w-6xl mx-auto px-6 sm:px-8">
-            <div className="max-w-2xl mb-10">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance] mb-3">
-                See how a repeating reminder feels
-              </h2>
-              <p className="text-base text-slate-600 leading-relaxed">
-                Pick a sample task, adjust the channel and repeat rhythm, then mark it done to watch the follow-up schedule stop.
-              </p>
+            <div className="flex flex-wrap items-end justify-between gap-4 mb-10">
+              <div className="max-w-2xl">
+                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance] mb-3">
+                  See how a repeating reminder feels
+                </h2>
+                <p className="text-base text-slate-600 leading-relaxed">
+                  Pick a sample task, adjust the channel and repeat rhythm, then mark it done — or jump into the interactive demo to create and edit your own.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onStartDemo}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 min-h-[42px]"
+              >
+                Open full live demo
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="grid lg:grid-cols-12 gap-8 items-start bg-slate-50 bg-subtle-grid border border-slate-200 rounded-2xl p-6 sm:p-8">

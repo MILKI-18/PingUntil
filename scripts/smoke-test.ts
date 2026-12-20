@@ -24,6 +24,7 @@ import {
   listUpcomingCalendarEvents,
   updateCalendarEventFromTask,
 } from '../src/utils/googleCalendar.ts';
+import { createInitialDemoState, sortDemoTasks } from '../src/utils/demoData.ts';
 import type { DeliverySettings, ReminderTask } from '../src/types.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -321,11 +322,30 @@ async function checkGoogleCalendarClient() {
   }
 }
 
+function checkDemoMode() {
+  const base = Date.parse('2026-12-20T12:00:00Z');
+  const demo = createInitialDemoState(base);
+  const activeCount = demo.tasks.filter((t) => t.status !== 'done').length;
+  const dueCount = demo.tasks.filter((t) => t.status !== 'done' && t.nextReminderAtMs <= base).length;
+  const doneCount = demo.tasks.filter((t) => t.status === 'done').length;
+  assert(
+    activeCount >= 2 && dueCount >= 1 && doneCount >= 1 && demo.contacts.length >= 2,
+    'Demo starter state includes active, due-now, completed tasks, and saved contacts'
+  );
+  assert(
+    demo.logs.every((l) => l.deliveryStatus === 'manual_ready'),
+    'Demo starter logs honestly use manual_ready (never fake sent)'
+  );
+  const sorted = sortDemoTasks(demo.tasks);
+  assert(sorted[0].isPinned === true, 'sortDemoTasks pins pinned reminders to the top');
+}
+
 async function main() {
   console.log(`Running PingUntil smoke tests against ${BASE_URL}\n`);
   await checkServerAndAssets();
   await checkFirestoreAndRulesParity();
   checkI18nAndSchedule();
+  checkDemoMode();
   await checkGoogleCalendarClient();
   console.log(`\nSmoke test complete: ${failures === 0 ? 'ALL PASSED' : `${failures} FAILED`}`);
   if (failures > 0) process.exit(1);
