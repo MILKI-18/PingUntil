@@ -1,0 +1,6 @@
+{
+  "name": "PingUntil",
+  "description": "Persistent reminder and to-do tracker that sends scheduled WhatsApp and email follow-ups until each task is marked done.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

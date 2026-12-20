@@ -1,0 +1,398 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe user profile record without private contact details.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "DeliverySettings": {
+      "title": "DeliverySettings",
+      "description": "Private owner-only notification and contact preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\+?[0-9]{7,15}$"
+        },
+        "defaultChannel": {
+          "type": "string",
+          "enum": ["email", "whatsapp", "both"]
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[a-z]{2}$"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "quietHoursEnabled": {
+          "type": "boolean"
+        },
+        "quietHoursStart": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "quietHoursEnd": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "browserNotifications": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "whatsappNumber",
+        "defaultChannel",
+        "timezone",
+        "quietHoursEnabled",
+        "quietHoursStart",
+        "quietHoursEnd",
+        "browserNotifications",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReminderTask": {
+      "title": "ReminderTask",
+      "description": "Scheduled repeating reminder task that pings via WhatsApp or email until marked done.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "language": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[a-z]{2}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "work", "personal", "health", "finance", "family", "errands"]
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Optional checklist of up to 15 subtask items ({id, title, done})."
+        },
+        "reminderTarget": {
+          "type": "string",
+          "enum": ["self", "other"]
+        },
+        "recipientName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "googleCalendarEventId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "googleCalendarHtmlLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "whatsapp", "both"]
+        },
+        "recipientEmail": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "recipientPhone": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\+?[0-9]{7,15}$"
+        },
+        "frequencyType": {
+          "type": "string",
+          "enum": ["minutes", "hourly", "daily", "weekly"]
+        },
+        "frequencyValue": {
+          "type": "integer"
+        },
+        "preferredTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "daysOfWeek": {
+          "type": "array",
+          "description": "Optional list of weekday integers (0=Sun..6=Sat), max 7 items."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "snoozed", "done"]
+        },
+        "nextReminderAtMs": {
+          "type": "integer"
+        },
+        "lastSentAtMs": {
+          "type": "integer"
+        },
+        "snoozedUntilMs": {
+          "type": "integer"
+        },
+        "remindersSentCount": {
+          "type": "integer"
+        },
+        "maxReminders": {
+          "type": "integer"
+        },
+        "customMessage": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "completedAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "notes",
+        "channel",
+        "recipientEmail",
+        "recipientPhone",
+        "frequencyType",
+        "frequencyValue",
+        "preferredTime",
+        "daysOfWeek",
+        "priority",
+        "status",
+        "nextReminderAtMs",
+        "lastSentAtMs",
+        "snoozedUntilMs",
+        "remindersSentCount",
+        "maxReminders",
+        "customMessage",
+        "completedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeliveryLog": {
+      "title": "DeliveryLog",
+      "description": "Immutable audit entry for an individual reminder dispatch attempt.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "whatsapp"]
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 254
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["sent", "manual_ready", "failed"]
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "taskId",
+        "taskTitle",
+        "channel",
+        "recipient",
+        "message",
+        "deliveryStatus",
+        "provider",
+        "errorMessage",
+        "createdAt"
+      ]
+    },
+    "SavedContact": {
+      "title": "SavedContact",
+      "description": "Private owner-only saved contact for sending reminders directly to someone else (e.g., Mother, family member, teammate).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "relationship": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\+?[0-9]{7,15}$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[a-z]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "relationship",
+        "phone",
+        "email",
+        "preferredLanguage",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public-safe user profile keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/DeliverySettings" },
+      "description": "Private owner-only contact info and quiet hours settings."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/SavedContact" },
+      "description": "Private owner-only saved contacts for reminding other people."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ReminderTask" },
+      "description": "User's scheduled repeating reminder tasks."
+    },
+    "/users/{userId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/DeliveryLog" },
+      "description": "Append-only reminder dispatch logs for auditing."
+    }
+  }
+}

@@ -1,0 +1,370 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() <= 254 && (val.size() == 0 || val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
+    }
+
+    function isValidPhone(val) {
+      return val is string && val.size() <= 20 && (val.size() == 0 || val.matches('^\\+?[0-9]{7,15}$'));
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidOptionalMs(val) {
+      return val == null || (val is int && val > 0 && val <= 9999999999999);
+    }
+
+    function isValidDaysList(days) {
+      return days is list && days.size() <= 7 && (
+        days.size() == 0 || (days[0] is int && days[0] >= 0 && days[0] <= 6)
+      );
+    }
+
+    function isValidLanguage(val) {
+      return val is string && val.size() >= 2 && val.size() <= 10 && val.matches('^[a-z]{2}$');
+    }
+
+    function isValidSubtaskList(items) {
+      return items is list && items.size() <= 15 && (
+        items.size() == 0 || (
+          items[0] is map
+          && items[0].keys().hasAll(['id', 'title', 'done'])
+          && items[0].keys().hasOnly(['id', 'title', 'done'])
+          && isValidId(items[0].id)
+          && items[0].title is string && items[0].title.size() >= 1 && items[0].title.size() <= 120
+          && items[0].done is bool
+        )
+      );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeliverySettings(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'email', 'whatsappNumber', 'defaultChannel', 'timezone',
+        'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd',
+        'browserNotifications', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'email', 'whatsappNumber', 'defaultChannel', 'preferredLanguage', 'timezone',
+        'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd',
+        'browserNotifications', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+      && isValidEmail(data.email)
+      && isValidPhone(data.whatsappNumber)
+      && data.defaultChannel in ['email', 'whatsapp', 'both']
+      && (!('preferredLanguage' in data) || isValidLanguage(data.preferredLanguage))
+      && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
+      && data.quietHoursEnabled is bool
+      && isValidTimeHHMM(data.quietHoursStart)
+      && isValidTimeHHMM(data.quietHoursEnd)
+      && data.browserNotifications is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidReminderTask(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'notes', 'channel', 'recipientEmail', 'recipientPhone',
+        'frequencyType', 'frequencyValue', 'preferredTime', 'daysOfWeek',
+        'priority', 'status', 'nextReminderAtMs', 'lastSentAtMs', 'snoozedUntilMs',
+        'remindersSentCount', 'maxReminders', 'customMessage', 'completedAtMs',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'title', 'notes', 'language', 'category', 'isPinned', 'subtasks',
+        'reminderTarget', 'recipientName', 'googleCalendarEventId', 'googleCalendarHtmlLink',
+        'channel', 'recipientEmail', 'recipientPhone',
+        'frequencyType', 'frequencyValue', 'preferredTime', 'daysOfWeek',
+        'priority', 'status', 'nextReminderAtMs', 'lastSentAtMs', 'snoozedUntilMs',
+        'remindersSentCount', 'maxReminders', 'customMessage', 'completedAtMs',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.notes is string && data.notes.size() <= 2000
+      && (!('language' in data) || isValidLanguage(data.language))
+      && (!('category' in data) || data.category in ['general', 'work', 'personal', 'health', 'finance', 'family', 'errands'])
+      && (!('isPinned' in data) || data.isPinned is bool)
+      && (!('subtasks' in data) || isValidSubtaskList(data.subtasks))
+      && (!('reminderTarget' in data) || data.reminderTarget in ['self', 'other'])
+      && (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 80))
+      && (!('googleCalendarEventId' in data) || data.googleCalendarEventId == null || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 256))
+      && (!('googleCalendarHtmlLink' in data) || data.googleCalendarHtmlLink == null || (data.googleCalendarHtmlLink is string && data.googleCalendarHtmlLink.size() <= 500))
+      && data.channel in ['email', 'whatsapp', 'both']
+      && isValidEmail(data.recipientEmail)
+      && isValidPhone(data.recipientPhone)
+      && data.frequencyType in ['minutes', 'hourly', 'daily', 'weekly']
+      && data.frequencyValue is int && data.frequencyValue >= 1 && data.frequencyValue <= 1440
+      && isValidTimeHHMM(data.preferredTime)
+      && isValidDaysList(data.daysOfWeek)
+      && data.priority in ['low', 'medium', 'high']
+      && data.status in ['active', 'snoozed', 'done']
+      && data.nextReminderAtMs is int && data.nextReminderAtMs > 0 && data.nextReminderAtMs <= 9999999999999
+      && isValidOptionalMs(data.lastSentAtMs)
+      && isValidOptionalMs(data.snoozedUntilMs)
+      && data.remindersSentCount is int && data.remindersSentCount >= 0 && data.remindersSentCount <= 100000
+      && (data.maxReminders == null || (data.maxReminders is int && data.maxReminders >= 1 && data.maxReminders <= 1000))
+      && data.customMessage is string && data.customMessage.size() <= 600
+      && isValidOptionalMs(data.completedAtMs)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDeliveryLog(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'taskId', 'taskTitle', 'channel', 'recipient',
+        'message', 'deliveryStatus', 'provider', 'errorMessage', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'taskId', 'taskTitle', 'channel', 'recipient',
+        'message', 'deliveryStatus', 'provider', 'errorMessage', 'createdAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+      && isValidId(data.taskId)
+      && data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 160
+      && data.channel in ['email', 'whatsapp']
+      && data.recipient is string && data.recipient.size() >= 1 && data.recipient.size() <= 254
+      && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+      && data.deliveryStatus in ['sent', 'manual_ready', 'failed']
+      && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 60
+      && data.errorMessage is string && data.errorMessage.size() <= 500
+      && data.createdAt is timestamp;
+    }
+
+    function isValidSavedContact(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'relationship', 'phone', 'email', 'preferredLanguage', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'relationship', 'phone', 'email', 'preferredLanguage', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.relationship is string && data.relationship.size() <= 40
+      && isValidPhone(data.phone)
+      && isValidEmail(data.email)
+      && isValidLanguage(data.preferredLanguage)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // ---- Users (Public-safe profile only, zero PII) ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // ---- Private Delivery Settings (PII isolated) ----
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && settingId == 'delivery';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(settingId)
+          && settingId == 'delivery'
+          && isValidDeliverySettings(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(settingId)
+          && settingId == 'delivery'
+          && isValidDeliverySettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'whatsappNumber', 'defaultChannel', 'preferredLanguage', 'timezone',
+            'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd',
+            'browserNotifications', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingId) && settingId == 'delivery';
+      }
+
+      // ---- Saved Contacts (PII isolated to owner) ----
+      match /contacts/{contactId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(contactId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(contactId)
+          && isValidSavedContact(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(contactId)
+          && isValidSavedContact(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'relationship', 'phone', 'email', 'preferredLanguage', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(contactId);
+      }
+
+      // ---- Reminder Tasks ----
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(taskId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidReminderTask(incoming(), userId)
+          && incoming().status == 'active'
+          && incoming().remindersSentCount == 0
+          && incoming().lastSentAtMs == null
+          && incoming().completedAtMs == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidReminderTask(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().status != 'done'
+          && (
+            // Action: Edit task details and schedule
+            (incoming().status in ['active', 'snoozed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'notes', 'language', 'category', 'isPinned', 'subtasks',
+                'reminderTarget', 'recipientName',
+                'channel', 'recipientEmail', 'recipientPhone',
+                'frequencyType', 'frequencyValue', 'preferredTime', 'daysOfWeek',
+                'priority', 'nextReminderAtMs', 'maxReminders', 'customMessage',
+                'status', 'snoozedUntilMs', 'updatedAt'
+              ]))
+            // Action: Toggle pin status
+            || (incoming().status in ['active', 'snoozed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'isPinned', 'updatedAt'
+              ]))
+            // Action: Update checklist subtasks
+            || (incoming().status in ['active', 'snoozed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'subtasks', 'updatedAt'
+              ]))
+            // Action: Sync or unlink Google Calendar event metadata
+            || (incoming().status in ['active', 'snoozed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'googleCalendarEventId', 'googleCalendarHtmlLink', 'updatedAt'
+              ]))
+            // Action: Record scheduled reminder dispatch
+            || (incoming().status in ['active', 'snoozed']
+              && incoming().remindersSentCount >= existing().remindersSentCount
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'nextReminderAtMs', 'lastSentAtMs', 'remindersSentCount',
+                'status', 'snoozedUntilMs', 'updatedAt'
+              ]))
+            // Action: Snooze or resume reminder
+            || (incoming().status in ['active', 'snoozed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'snoozedUntilMs', 'nextReminderAtMs', 'updatedAt'
+              ]))
+            // Action: Mark Done (terminal state lock)
+            || (incoming().status == 'done'
+              && incoming().completedAtMs is int
+              && incoming().snoozedUntilMs == null
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'completedAtMs', 'snoozedUntilMs', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(taskId);
+      }
+
+      // ---- Delivery Logs (append-only) ----
+      match /logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidDeliveryLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(logId);
+      }
+    }
+  }
+}
